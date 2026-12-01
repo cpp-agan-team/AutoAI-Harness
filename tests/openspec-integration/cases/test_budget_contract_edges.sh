@@ -82,6 +82,11 @@ cat > "$design" <<'EOF'
 <!-- /autoai:implementation-economy:v1 -->
 EOF
 
+mkdir -p "$repo/src" "$repo/include"
+awk 'BEGIN { for (i=1; i<=1000; i++) printf "// line %d\r\n", i }' > "$repo/src/boundary.cpp"
+for name in untouched deleted rename; do
+    awk -v name="$name" 'BEGIN { for (i=1; i<=1001; i++) print "//", name, i }' > "$repo/include/$name.hpp"
+done
 git -C "$repo" config user.name 'AutoAI Budget Edge Test'
 git -C "$repo" config user.email 'autoai-budget-edge@example.invalid'
 git -C "$repo" add -A
@@ -96,7 +101,7 @@ run_footprint() {
     RUN_OUTPUT=
     RUN_STATUS=0
     set +e
-    RUN_OUTPUT=$(cd "$repo" && scripts/change_footprint.sh "$change" --json 2>&1)
+    RUN_OUTPUT=$(cd "$repo" && scripts/change_footprint.sh "$change" --json "$@" 2>&1)
     RUN_STATUS=$?
     set -e
 }
@@ -234,3 +239,62 @@ NODE
 
 (( security_failures == 0 )) || fail "budget generated-argv credential regression failed ($security_failures assertions)"
 note 'budget duplicate-key/canonicalization/overlap/generated-secret 与四类最高严重度聚合均通过'
+
+note '单文件上限独立于 change 总预算，允许 1000 行，跳过未改、删除、生成和第三方文件以及文档、数据'
+# Raise the change budget so that only the per-file limit can block these changes.
+sed -E 's/"(expected|review_at|hard_limit)": [0-9]+/"\1": 10000000/g' "$tmp/design.valid.md" > "$design"
+mkdir -p "$repo/vendor" "$repo/examples"
+for file in gen/output.cpp vendor/library.hpp README.md tests/points.csv; do
+    awk 'BEGIN { for (i=1; i<=1001; i++) print i }' > "$repo/$file"
+done
+rm -- "$repo/include/deleted.hpp"
+sed -i '1s/line/updated line/' "$repo/src/boundary.cpp"
+run_footprint
+assert_status 0
+node - "$report" <<'NODE'
+const assert = require('node:assert/strict');
+const report = JSON.parse(require('node:fs').readFileSync(process.argv[2]));
+assert.equal(report.status, 'within_expected');
+assert.equal(Object.hasOwn(report, 'oversized_code_files'), false);
+NODE
+
+note '仅追加一行即越限；重命名、未跟踪测试、示例和工具脚本同样按完整文件计数'
+printf '// final line' >> "$repo/src/boundary.cpp"
+git -C "$repo" mv include/rename.hpp include/renamed.hpp
+for file in tests/large_test.cpp examples/large.c tools/tool.py; do
+    awk 'BEGIN { for (i=1; i<=1001; i++) print "" }' > "$repo/$file"
+done
+run_footprint --plan-check
+assert_status 0
+run_footprint
+assert_status 6
+node - "$report" <<'NODE'
+const assert = require('node:assert/strict');
+const report = JSON.parse(require('node:fs').readFileSync(process.argv[2]));
+const paths = ['examples/large.c', 'include/renamed.hpp', 'src/boundary.cpp', 'tests/large_test.cpp', 'tools/tool.py'];
+assert.equal(report.status, 'hard_exceeded');
+assert.deepEqual(report.oversized_code_files, paths.map(path => ({ path, lines: 1001 })));
+NODE
+run_footprint --check
+assert_status 6
+assert_contains "$RUN_OUTPUT" 'src/boundary.cpp'
+
+note '扩展名为源码的二进制样本不计行，Git 关闭 diff 的文本脚本仍然计行'
+node - "$repo" <<'NODE'
+const fs = require('node:fs'), path = require('node:path'), root = process.argv[2];
+fs.writeFileSync(path.join(root, 'tests/binary.cpp'), Buffer.concat([Buffer.from([0]), Buffer.alloc(1001, 10)]));
+fs.writeFileSync(path.join(root, 'tools/driver'), '#!/bin/sh\r' + 'exit 0\r'.repeat(1000));
+NODE
+printf 'tools/driver -diff\n' >> "$repo/.git/info/attributes"
+git -C "$repo" add tools/driver
+run_footprint
+assert_status 6
+node - "$report" <<'NODE'
+const assert = require('node:assert/strict');
+const report = JSON.parse(require('node:fs').readFileSync(process.argv[2]));
+assert.equal(report.status, 'invalid'); // The binary paths have no approved exception.
+assert.ok(report.binary.paths.includes('tools/driver'));
+assert.ok(report.binary.paths.includes('tests/binary.cpp'));
+assert.deepEqual(report.oversized_code_files.find(file => file.path === 'tools/driver'), {path: 'tools/driver', lines: 1001});
+assert.ok(!report.oversized_code_files.some(file => file.path === 'tests/binary.cpp'));
+NODE

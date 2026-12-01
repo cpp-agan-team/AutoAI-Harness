@@ -2159,6 +2159,12 @@ description: 在实现、修改或审查功能代码时，减少无依据的防�
 
 ## 实现规则
 
+### 单个代码文件最多 1000 行
+
+本次新增、修改或重命名的自维护代码文件，每个最多 1000 个物理行。生产代码、头文件、测试、示例和项目脚本都适用。空行和注释计入总数，末行没有换行符也算一行。生成物和第三方代码沿用各自的来源管理。
+
+Planner 发现预计会超限时，先按职责安排拆分。Generator 保留清晰的排版和必要注释，在收尾时运行 `scripts/change_footprint.sh`。Evaluator 在代码质量审查时核对变更中的代码文件，超限须修复后才能通过。
+
 ### 1. 删除优先，修复共同根因
 
 增加分支或包装前，先检查能否删除多余步骤、合并路径，
@@ -2471,6 +2477,8 @@ EOF
 quick_brief: Use this exact closed JSON shape in design.md, derive change-specific thresholds, and never copy the placeholder zeros as universal limits.
 
 Planner puts exactly one block with the following markers in `design.md`. Derive every threshold from the reviewed change; the numbers below are placeholders, not defaults. Object keys are closed: do not add fields.
+
+Each changed, project-maintained code file may contain at most 1000 physical lines, including blank and comment lines. After planning, `scripts/change_footprint.sh` reports violations in `oversized_code_files` and blocks completion. Raising a change budget cannot waive this limit.
 
 ````markdown
 <!-- autoai:implementation-economy:v2 -->
@@ -2982,7 +2990,7 @@ Read and apply `.agents/skills/minimal-implementation/SKILL.md` before choosing 
 
 Clarify one design-changing question at a time: goals, non-goals, constraints, success criteria and contract impact. Where real trade-offs exist, compare two or three feasible approaches across complexity, reuse, compatibility, migration, verification and rollback, then recommend one. Do not invent alternatives to meet a quota; if only one path is credible, record the conditions that make it so. Write the approved conclusions into proposal, complete delta requirements/scenarios, design and small traceable tasks. Do not edit product code or Evaluation.
 
-The design must contain exactly one canonical `Implementation Economy v2` JSON block using the closed contract in `docs/ai/implementation-economy.md`: adaptive profile, rationale, mutually exclusive path classification, monotonic expected/review/hard thresholds, adapter-neutral structural allowances, reuse decisions, obsolete-item dispositions and explicit exceptions. There are no universal LOC defaults: derive the budget from the behavior boundary and project structure. Split large capabilities into independently archivable changes unless an atomic large migration documents checkpoints and recovery.
+The design must contain exactly one canonical `Implementation Economy v2` JSON block using the closed contract in `docs/ai/implementation-economy.md`: adaptive profile, rationale, mutually exclusive path classification, monotonic expected/review/hard thresholds, adapter-neutral structural allowances, reuse decisions, obsolete-item dispositions and explicit exceptions. Derive the change budget from the behavior boundary and project structure. Plan file boundaries so each changed code file fits within 1000 lines. Split large capabilities into independently archivable changes unless an atomic large migration documents checkpoints and recovery.
 
 Classify each external API/ABI/CLI/config/data/protocol change. `breaking` requires the current defect, affected consumers, old-to-new transition, alternatives, compatibility window, migration, rollback and representative commands. Add exactly one closed `TDD Policy v1` block from `docs/ai/testing.md`; its task IDs and alternative Verify kinds must close against `tasks.md`. A permitted exception is limited to generated output, documentation-only work, inert configuration, a disposable prototype or unavailable hardware/external service, and must name exact paths, reason and exit condition for explicit user approval. Generator cannot add exceptions.
 
@@ -8720,8 +8728,8 @@ NODE
   runtime_snapshot=$plan_snapshot
 fi
 if [[ "$check" -eq 1 || "$plan_check" -eq 1 ]]; then tmp=$(mktemp "${TMPDIR:-/tmp}/autoai-footprint.XXXXXX"); else mkdir -p "$(dirname "$report")"; tmp=$(mktemp "$(dirname "$report")/.footprint.XXXXXX"); fi; trap 'rm -f -- "$tmp" "$plan_snapshot"; harness_lock_release' EXIT
-node - "$change" "$runtime_snapshot" "$design" "$tmp" <<'NODE' || { echo '[ERR] footprint contract or accounting failed' >&2; exit 6; }
-const fs=require('fs'),path=require('path'),cp=require('child_process'),crypto=require('crypto'),{TextDecoder}=require('util');const [change,snapshotFile,designFile,out]=process.argv.slice(2),fail=m=>{throw Error(m)},sha=b=>'sha256:'+crypto.createHash('sha256').update(b).digest('hex'),utf8=new TextDecoder('utf-8',{fatal:true}),decode=(b,w)=>{try{return utf8.decode(b)}catch{fail(w+' is not valid UTF-8')}};
+node - "$change" "$runtime_snapshot" "$design" "$tmp" "$plan_check" <<'NODE' || { echo '[ERR] footprint contract or accounting failed' >&2; exit 6; }
+const fs=require('fs'),path=require('path'),cp=require('child_process'),crypto=require('crypto'),{TextDecoder}=require('util');const [change,snapshotFile,designFile,out,planCheck]=process.argv.slice(2),fail=m=>{throw Error(m)},sha=b=>'sha256:'+crypto.createHash('sha256').update(b).digest('hex'),utf8=new TextDecoder('utf-8',{fatal:true}),decode=(b,w)=>{try{return utf8.decode(b)}catch{fail(w+' is not valid UTF-8')}};
 function parse(src){let i=0;const ws=()=>{while(/\s/.test(src[i]||''))i++};function str(){const s=i++;for(;i<src.length;i++){if(src[i]==='\\'){i++;continue}if(src[i]==='"'){i++;return JSON.parse(src.slice(s,i))}}fail('unterminated JSON string')}function val(){ws();const c=src[i];if(c==='"')return str();if(c==='{'){i++;const o={},seen=new Set;ws();if(src[i]==='}'){i++;return o}for(;;){ws();if(src[i]!=='"')fail('JSON key expected');const k=str();if(seen.has(k))fail('duplicate JSON key: '+k);seen.add(k);ws();if(src[i++]!==':')fail('colon expected');o[k]=val();ws();const d=src[i++];if(d==='}')return o;if(d!==',')fail('comma expected')}}if(c==='['){i++;const a=[];ws();if(src[i]===']'){i++;return a}for(;;){a.push(val());ws();const d=src[i++];if(d===']')return a;if(d!==',')fail('comma expected')}}const m=src.slice(i).match(/^(true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/);if(!m)fail('invalid JSON');i+=m[0].length;return JSON.parse(m[0])}const v=val();ws();if(i!==src.length)fail('trailing JSON');return v}
 const cmp=(a,b)=>{const x=Array.from(a),y=Array.from(b);for(let i=0;i<Math.min(x.length,y.length);i++){const d=x[i].codePointAt(0)-y[i].codePointAt(0);if(d)return d}return x.length-y.length},canon=v=>Array.isArray(v)?'['+v.map(canon).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort(cmp).map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}':JSON.stringify(v);
 const text=decode(fs.readFileSync(designFile),'design.md'),economyVariants=[
@@ -8743,12 +8751,68 @@ if(!Array.isArray(b.exceptions))fail('exceptions array required');for(const [i,x
 const snap=JSON.parse(fs.readFileSync(snapshotFile)),base=snap.implementation_base_commit;if(typeof base!=='string'||!/^[0-9a-f]{40,64}$/.test(base))fail('full implementation_base_commit must be frozen');try{cp.execFileSync('git',['merge-base','--is-ancestor',base,'HEAD'])}catch{fail('implementation base is not an ancestor of HEAD')}
 function glob(g){let s='^';for(let i=0;i<g.length;i++){const c=g[i];if(c==='*'&&g[i+1]==='*'){const segmentStart=i===0||g[i-1]==='/';if(segmentStart&&g[i+2]==='/'){s+='(?:.*/)?';i+=2}else if(segmentStart&&i+2===g.length){s+='.*';i++}else{s+='[^/]*';i++}}else if(c==='*')s+='[^/]*';else if(c==='?')s+='[^/]';else{s+='\\.^$+{}()|[]'.includes(c)?'\\'+c:c}}return new RegExp(s+'$')}
 const git=a=>cp.execFileSync('git',a),scope=require(process.cwd()+'/scripts/change_scope.js').collectScope(process.cwd(),base,b.classification,b.schema_version),changes=scope.metric_changes,buckets=scope.buckets,unclassified=scope.unclassified_paths,overlaps=scope.classification_overlaps,binary=changes.filter(x=>x.added===null),patterns={};for(const c of classes)patterns[c]=b.classification[c].map(x=>({re:glob(typeof x==='string'?x:x.output)}));
+function findOversizedCodeFiles() {
+    const limit = 1000;
+    const codeExtensions = new Set((
+        'c cc cpp cxx c++ h hh hpp hxx h++ inc inl ipp tcc tpp txx ixx cppm ccm cxxm c++m cu cuh m mm s asm ' +
+        'sh bash zsh ksh fish ps1 bat cmd py pyw js mjs cjs jsx ts mts cts tsx lua rb pl pm awk ' +
+        'rs go java kt kts cs swift scala php html css qml glsl vert frag cmake mk am m4 bzl pro pri prf'
+    ).split(' '));
+    const buildFiles = new Set(['CMakeLists.txt', 'Makefile', 'GNUmakefile', 'makefile', 'meson.build',
+        'configure.ac', 'configure.in', 'BUILD', 'BUILD.bazel', 'WORKSPACE', 'WORKSPACE.bazel', 'MODULE.bazel', 'SConstruct', 'SConscript']);
+    const currentPaths = new Set(scope.logical_changes.filter(entry => entry.change_status !== 'deleted').map(entry => entry.path));
+    const candidates = [...buckets.production, ...buckets.tests, ...buckets.examples, ...buckets.project_tooling];
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    const oversized = [];
+    for (const {path: file, added} of candidates) {
+        if (!currentPaths.has(file)) continue;
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || stat.size <= limit) continue;
+        if (fs.realpathSync(file) !== path.resolve(file)) fail('unsafe code file path: ' + file);
+        const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        try {
+            let size = fs.readSync(fd, buffer);
+            const hasShebang = size >= 2 && buffer[0] === 35 && buffer[1] === 33;
+            if (!codeExtensions.has(path.extname(file).slice(1).toLowerCase()) &&
+                !buildFiles.has(path.basename(file)) && !hasShebang) continue;
+            // A Git binary diff can still represent text (for example with a -diff attribute).
+            const decoder = added === null ? new TextDecoder('utf-8', {fatal: true}) : null;
+            let lines = 0, lastByte;
+            while (size > 0) {
+                const chunk = buffer.subarray(0, size);
+                if (chunk.includes(0)) break;
+                if (decoder) decoder.decode(chunk, {stream: true});
+                for (let i = 0; i < size; i++) {
+                    const byte = buffer[i];
+                    if (byte === 13 || (byte === 10 && lastByte !== 13)) lines++;
+                    lastByte = byte;
+                }
+                size = fs.readSync(fd, buffer);
+            }
+            if (size > 0) continue; // Embedded NUL in a binary file.
+            if (decoder) decoder.decode();
+            if (lastByte !== undefined && lastByte !== 10 && lastByte !== 13) lines++;
+            if (lines > limit) oversized.push({path: file, lines});
+        } catch (error) {
+            if (error.code !== 'ERR_ENCODING_INVALID_ENCODED_DATA') throw error;
+        } finally {
+            fs.closeSync(fd);
+        }
+    }
+    oversized.sort((a, b) => cmp(a.path, b.path));
+    for (const {path: file, lines} of oversized) console.error(`[ERR] ${file}: ${lines} lines (limit ${limit})`);
+    return oversized;
+}
+const oversizedCodeFiles = planCheck === '1' ? [] : findOversizedCodeFiles();
 const isNew=p=>{try{cp.execFileSync('git',['cat-file','-e',`${base}:${p}`]);return false}catch{return true}},stats=a=>({added_lines:a.reduce((n,x)=>n+(x.added||0),0),deleted_lines:a.reduce((n,x)=>n+(x.deleted||0),0),net_lines:a.reduce((n,x)=>n+(x.added||0)-(x.deleted||0),0),touched_files:a.length,new_files:a.filter(x=>isNew(x.path)).length});
-const prod=stats(buckets.production),test=stats(buckets.tests),supportList=[...buckets.project_docs,...buckets.project_tooling,...buckets.examples],support=stats(supportList),generated={files:buckets.generated.length,bytes:buckets.generated.reduce((n,x)=>n+(fs.existsSync(x.path)?fs.lstatSync(x.path).size:0),0)},values={production:prod,tests:test,project_support:support,generated},rank={within_expected:0,drift_warning:1,review_required:2,hard_exceeded:3,invalid:4};let status='within_expected';
+const prod=stats(buckets.production),test=stats(buckets.tests),supportList=[...buckets.project_docs,...buckets.project_tooling,...buckets.examples],support=stats(supportList),generated={files:buckets.generated.length,bytes:buckets.generated.reduce((n,x)=>n+(fs.existsSync(x.path)?fs.lstatSync(x.path).size:0),0)},values={production:prod,tests:test,project_support:support,generated},rank={within_expected:0,drift_warning:1,review_required:2,hard_exceeded:3,invalid:4};
+let status = oversizedCodeFiles.length ? 'hard_exceeded' : 'within_expected';
 for(const [g,ms]of Object.entries(groups))for(const metric of ms){const actual=values[g][metric],t=b.thresholds[g][metric],s=actual<=t.expected?'within_expected':actual>t.hard_limit?'hard_exceeded':actual>=t.review_at?'review_required':'drift_warning';if(rank[s]>rank[status])status=s}const unapprovedBinary=binary.filter(p=>!b.exceptions.some(x=>(x.metric==='binary'||x.metric===`binary:${p.path}`)&&x.paths.some(q=>glob(q).test(p.path))));if(unclassified.length||overlaps.length||unapprovedBinary.length)status='invalid';
 const binarySize=x=>{try{const st=fs.lstatSync(x.path);if(st.isFile()&&!st.isSymbolicLink())return st.size}catch{}try{return Number(cp.execFileSync('git',['cat-file','-s',`${base}:${x.path}`],{encoding:'utf8'}).trim())||0}catch{return 0}},binaryReport={files:binary.length,bytes:binary.reduce((n,x)=>n+binarySize(x),0),paths:binary.map(x=>x.path)};
 const source=JSON.parse(cp.execFileSync('scripts/source_fingerprint.sh',['--kind','source','--json'],{encoding:'utf8'})).source_fingerprint,structural=scope.structural_candidates.map(x=>({candidate_id:x.candidate_id,path:x.path,kind:x.kind,allowance_kind:x.allowance_kind}));
-const report={schema_version:1,change_name:change,implementation_base_commit:base,source_fingerprint:source,budget_block_sha256:sha(Buffer.from(canon(b))),status,production:prod,tests:{added_lines:test.added_lines,touched_files:test.touched_files,new_files:test.new_files},project_support:{added_lines:support.added_lines,touched_files:support.touched_files,new_files:support.new_files,paths_by_class:{project_docs:buckets.project_docs.map(x=>x.path),project_tooling:buckets.project_tooling.map(x=>x.path),examples:buckets.examples.map(x=>x.path)}},generated,vendor:{changed_paths:buckets.vendor.map(x=>x.path)},binary:binaryReport,structural_candidates:structural,unclassified_paths:unclassified,classification_overlaps:overlaps};fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');
+const report={schema_version:1,change_name:change,implementation_base_commit:base,source_fingerprint:source,budget_block_sha256:sha(Buffer.from(canon(b))),status,production:prod,tests:{added_lines:test.added_lines,touched_files:test.touched_files,new_files:test.new_files},project_support:{added_lines:support.added_lines,touched_files:support.touched_files,new_files:support.new_files,paths_by_class:{project_docs:buckets.project_docs.map(x=>x.path),project_tooling:buckets.project_tooling.map(x=>x.path),examples:buckets.examples.map(x=>x.path)}},generated,vendor:{changed_paths:buckets.vendor.map(x=>x.path)},binary:binaryReport,structural_candidates:structural,unclassified_paths:unclassified,classification_overlaps:overlaps};
+if (oversizedCodeFiles.length) report.oversized_code_files = oversizedCodeFiles;
+fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');
 NODE
 if [[ "$check" -eq 1 ]]; then [[ -f "$report" ]] && cmp -s "$tmp" "$report" || { echo "[ERR] footprint report missing, stale or modified" >&2; exit 6; }; elif [[ "$plan_check" -eq 0 ]]; then mkdir -p "$(dirname "$report")"; mv -f -- "$tmp" "$report"; fi
 result_file=$report; [[ "$plan_check" -eq 0 ]] || result_file=$tmp
